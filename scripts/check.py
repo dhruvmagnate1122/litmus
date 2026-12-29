@@ -59,21 +59,39 @@ def validate_evidence(evidence):
     if not isinstance(evidence,dict): raise ValueError("Evidence must be an object")
     allowed_results={"PASS","FAIL","REVIEW","NOT_APPLICABLE","SUGGESTION","CLAIM_NEEDS_EVIDENCE"}
     allowed_kinds={"tool","external","manual"}
-    for rid,items in evidence.items():
-        if not isinstance(items,list): raise ValueError("Evidence records must be arrays")
-        for item in items:
-            if not isinstance(item,dict): raise ValueError("Evidence record must be an object")
+    def invalid(reason):
+        # Only echo IDs from the shipped packs, never arbitrary input keys.
+        packs=load_packs(Path(__file__).parents[1])
+        known=any(rule["id"]==rid for pack in packs.values() for rule in pack["checks"])
+        label=rid if known else f"rule #{position}"
+        return ValueError(f"Evidence {label}{suffix}: {reason}")
+
+    def text(value):
+        return isinstance(value,str) and value.strip()
+
+    for position,(rid,items) in enumerate(evidence.items(),1):
+        suffix=""
+        if not isinstance(items,list): raise invalid("expected an array")
+        for index,item in enumerate(items):
+            suffix=f"[{index}]"
+            if not isinstance(item,dict): raise invalid("expected an object")
             for k in ("type","result","details","observed_at","environment","producer"):
-                if k not in item: raise ValueError("Evidence record missing "+k)
-            artifact=item.get("artifact")
-            reference=item.get("reference")
-            if not ((isinstance(artifact,str) and artifact.strip()) or (isinstance(reference,str) and reference.strip())):
-                raise ValueError("Evidence record requires artifact or reference")
-            if str(item["result"]).upper() not in allowed_results: raise ValueError("Invalid evidence result")
+                if k not in item: raise invalid("missing "+k)
+            for k in ("type","details","environment"):
+                if not text(item[k]): raise invalid(k+" must be a non-empty string")
+            if not (text(item.get("artifact")) or text(item.get("reference"))):
+                raise invalid("requires artifact or reference")
+            if not text(item["result"]) or item["result"].upper() not in allowed_results:
+                raise invalid("invalid result")
             prod=item["producer"]
-            if not isinstance(prod,dict) or prod.get("kind") not in allowed_kinds or not prod.get("name"):
-                raise ValueError("Invalid producer")
-            dt.datetime.fromisoformat(str(item["observed_at"]).replace("Z","+00:00"))
+            if not isinstance(prod,dict) or not text(prod.get("kind")) or prod["kind"] not in allowed_kinds:
+                raise invalid("invalid producer.kind")
+            if not text(prod.get("name")):
+                raise invalid("producer.name must be a non-empty string")
+            try:
+                dt.datetime.fromisoformat(str(item["observed_at"]).replace("Z","+00:00"))
+            except ValueError:
+                raise invalid("invalid observed_at") from None
     return evidence
 
 def verification_level(items):

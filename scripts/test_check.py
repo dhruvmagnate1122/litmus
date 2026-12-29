@@ -29,9 +29,40 @@ class Tests(unittest.TestCase):
     self.assertIn(r['severity'],{'critical','high','medium','low','info'});self.assertTrue(r.get('next_step'))
  def test_evidence_requires_provenance(self):
   with self.assertRaises(ValueError): validate_evidence({'X':[{'type':'runtime','result':'PASS'}]})
- def test_evidence_accepts_reference_alias(self):
-  item=ev('runtime','PASS'); item['reference']=item.pop('artifact')
-  self.assertEqual(validate_evidence({'X':[item]})['X'][0]['reference'],'fixture')
+ def test_evidence_accepts_either_pointer_and_ignores_extra_fields(self):
+  for key in ('artifact','reference'):
+   with self.subTest(key=key):
+    item=ev('runtime','PASS')
+    item[key]=item.pop('artifact')
+    item['extra']='metadata'
+    self.assertEqual(validate_evidence({'X':[item]})['X'][0][key],'fixture')
+  item=ev('runtime','PASS')
+  item.update(artifact=' ',reference=' ')
+  with self.assertRaisesRegex(ValueError,'artifact or reference'):
+   validate_evidence({'X':[item]})
+ def test_evidence_rejects_blank_or_malformed_fields(self):
+  for field in ('details','environment','producer.name'):
+   for value in ('   ',None,[]):
+    with self.subTest(field=field,value=value):
+     item=ev('runtime','PASS')
+     if field=='producer.name': item['producer']['name']=value
+     else: item[field]=value
+     with self.assertRaises(ValueError) as caught:
+      validate_evidence({'SEC-SESSION':[ev('config','PASS'),item]})
+     self.assertIn('SEC-SESSION[1]',str(caught.exception))
+     self.assertIn(field,str(caught.exception))
+ def test_bad_timestamp_does_not_disclose_input(self):
+  item=ev('runtime','PASS')
+  item['observed_at']='private-timestamp'
+  with self.assertRaises(ValueError) as caught:
+   validate_evidence({'private-key':[item]})
+  message=str(caught.exception)
+  self.assertIn('observed_at',message)
+  self.assertNotIn('private',message)
+ def test_unhashable_kind_and_type_produce_validation_errors(self):
+  for patch in ({'producer':{'name':'fixture','kind':[]}}, {'type':{}}):
+   with self.assertRaises(ValueError):
+    validate_evidence({'X':[{**ev('runtime','PASS'),**patch}]})
  def test_evidence_requires_artifact_or_reference(self):
   item=ev('runtime','PASS'); item.pop('artifact')
   with self.assertRaises(ValueError): validate_evidence({'X':[item]})
